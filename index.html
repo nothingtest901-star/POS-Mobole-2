@@ -1,0 +1,122 @@
+<!doctype html><html lang="uz"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Kassa</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{--bg:#eef1ee;--card:#fff;--ink:#17241d;--mute:#66756d;--go:#0f7a4a;--line:#d5ddd8}
+@media(prefers-color-scheme:dark){:root{--bg:#101713;--card:#1a241e;--ink:#eaf2ed;--mute:#93a39a;--line:#2e3b34}}
+*{box-sizing:border-box;margin:0}
+body{font:16px system-ui,sans-serif;background:var(--bg);color:var(--ink);padding:8px;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+input{width:100%}
+.row{display:flex;gap:6px;margin:6px 0}.row>*{flex:1}
+.item{display:flex;justify-content:space-between;gap:8px;background:var(--card);padding:10px;border-bottom:1px solid var(--line)}
+.item.on{outline:2px solid var(--go);outline-offset:-2px}
+small{color:var(--mute);display:block}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:6px 0}
+#total{font-size:34px;font-weight:800;text-align:right;padding:6px 2px}
+.pay{background:var(--go);color:#fff;font-weight:700;border:0}
+#gate{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;justify-content:center;gap:12px;padding:24px;text-align:center}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="gate"><p id="msg">Kassa ulanmoqda…</p>
+<div id="login" hidden><input id="code" inputmode="numeric" placeholder="Shaxsiy kod"><div class="row"><button class="pay" id="enter">Kirish</button></div></div>
+<button id="retry" hidden>Qayta ulanish</button></div>
+<small id="status"></small>
+<div class="row"><input id="search" placeholder="Nomi yoki shtrix-kod"><button id="cam" style="flex:0 0 auto">Kamera</button></div>
+<div id="reader" hidden></div>
+<div id="found"></div>
+<div id="cart"></div>
+<div id="total">0 so‘m</div>
+<div id="pad"></div>
+<div class="row"><button class="pay" data-pay="Naqd">Naqd</button><button class="pay" data-pay="Karta">Karta</button></div>
+<script>
+const API='https://script.google.com/macros/s/AKfycbx1-zPZUfu0WaAdvooihBUh3Zmf4oHZOkVPDndI2Sh_yj6kGFFN-HXlrAfXNW7JhRl3kg/exec';
+const tg=window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money=n=>Math.round(n).toLocaleString('ru-RU')+' so‘m';
+let items=[],cart=[],sel=-1,typed='',busy=false,ready=false;
+const KEY='navbat'+(tg?.initDataUnsafe?.user?.id||'');
+const queue=()=>{try{return JSON.parse(localStorage.getItem(KEY))||[]}catch{return[]}};
+const save=q=>{try{localStorage.setItem(KEY,JSON.stringify(q))}catch{}};
+
+async function api(body){
+  const r=await fetch(API,{method:'POST',body:JSON.stringify({...body,initData:tg?.initData})});
+  return r.json();
+}
+async function sync(code){
+  if(busy)return; busy=true;
+  try{
+    const q=queue();
+    if(q.length&&ready){
+      const s=await api({action:'sell',sales:q});
+      if(s.done) save(queue().filter(x=>!s.done.includes(x.id)));
+    }
+    const d=await api({code});
+    if(d.needCode){ready=false;$('gate').hidden=false;$('login').hidden=false;$('msg').textContent=d.error||'Kodingizni kiriting';return}
+    if(d.error)throw new Error(d.error);
+    items=d.items;
+    queue().forEach(s=>s.lines.forEach(l=>{const it=items.find(i=>i.id===l.id);if(it)it.q-=l.qty}));
+    ready=true;$('gate').hidden=true;
+    const left=queue().length;
+    $('status').textContent=d.name+', '+items.length+' tovar'+(left?', yuborilmagan sotuv: '+left:'');
+    find();
+  }catch(e){
+    if(!ready){$('msg').textContent='Ulanmadi: '+e.message;$('retry').hidden=false}
+    else $('status').textContent='Aloqa yo‘q, navbatda: '+queue().length;
+  }finally{busy=false}
+}
+function add(it){
+  let i=cart.findIndex(c=>c.id===it.id);
+  if(i<0){cart.push({id:it.id,n:it.n,p:it.p,u:it.u,qty:1});i=cart.length-1}else cart[i].qty++;
+  sel=i;typed='';draw();tg?.HapticFeedback?.impactOccurred('light');
+}
+function draw(){
+  $('cart').innerHTML=cart.map((c,i)=>`<div class="item ${i===sel?'on':''}" data-i="${i}"><span>${esc(c.n)}<small>${c.qty} ${esc(c.u)} × ${money(c.p)}</small></span><b>${money(c.qty*c.p)}</b></div>`).join('');
+  $('total').textContent=money(cart.reduce((a,c)=>a+c.qty*c.p,0));
+}
+function find(){
+  const t=$('search').value.trim().toLowerCase();
+  $('found').innerHTML=!t?'':items.filter(i=>i.n.toLowerCase().includes(t)||i.b.includes(t)).slice(0,6)
+    .map(i=>`<div class="item" data-id="${esc(i.id)}"><span>${esc(i.n)}<small>qoldiq ${i.q} ${esc(i.u)}</small></span><b>${money(i.p)}</b></div>`).join('')||'<div class="item">Topilmadi</div>';
+}
+$('search').oninput=find;
+$('found').onclick=e=>{const d=e.target.closest('[data-id]');if(d){add(items.find(i=>i.id===d.dataset.id));$('search').value='';find()}};
+$('cart').onclick=e=>{const d=e.target.closest('[data-i]');if(d){sel=+d.dataset.i;typed='';draw()}};
+$('pad').innerHTML=['1','2','3','4','5','6','7','8','9','.','0','O‘chir'].map(k=>`<button>${k}</button>`).join('');
+$('pad').onclick=e=>{
+  if(e.target.tagName!=='BUTTON'||sel<0)return;
+  const k=e.target.textContent;
+  if(k==='O‘chir'){cart.splice(sel,1);sel=cart.length-1;typed=''}
+  else{typed+=k;const n=parseFloat(typed);if(n>0)cart[sel].qty=n}
+  draw();
+};
+document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>{
+  if(!cart.length)return;
+  const q=queue();
+  q.push({id:Date.now()+'-'+Math.random().toString(36).slice(2,8),t:Date.now(),pay:b.dataset.pay,lines:cart.map(c=>({id:c.id,qty:c.qty,p:c.p}))});
+  save(q);
+  cart.forEach(c=>{const it=items.find(i=>i.id===c.id);if(it)it.q-=c.qty});
+  cart=[];sel=-1;draw();find();
+  tg?.HapticFeedback?.notificationOccurred('success');sync();
+});
+let scan=null,last='',lastAt=0;
+$('cam').onclick=async()=>{
+  if(scan){const s=scan;scan=null;try{await s.stop()}catch{}$('reader').hidden=true;return}
+  $('reader').hidden=false;scan=new Html5Qrcode('reader');
+  try{
+    await scan.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:130}},code=>{
+      if(code===last&&Date.now()-lastAt<2500){lastAt=Date.now();return}
+      last=code;lastAt=Date.now();
+      const it=items.find(i=>i.b===code);
+      if(it)add(it);else{$('search').value=code;find()}
+    });
+  }catch(e){scan=null;$('reader').hidden=true;$('status').textContent='Kamera ochilmadi: '+e}
+};
+$('enter').onclick=()=>{$('msg').textContent='Tekshirilmoqda…';sync($('code').value.trim())};
+$('retry').onclick=()=>{$('retry').hidden=true;$('msg').textContent='Kassa ulanmoqda…';sync()};
+setInterval(sync,60000);
+sync();
+</script></body></html>
