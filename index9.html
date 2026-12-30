@@ -1,0 +1,360 @@
+<!doctype html><html lang="uz"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Kassa</title>
+<!-- O'zgartirish joylari: ranglar :root, havola const API, kartalar ustuni #grid (repeat(3..)) -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--bg:#eef1ee;--card:#fff;--ink:#17241d;--mute:#66756d;--go:#0f7a4a;--line:#d5ddd8}
+@media(prefers-color-scheme:dark){:root{--bg:#101713;--card:#1a241e;--ink:#eaf2ed;--mute:#93a39a;--line:#2e3b34}}
+*{box-sizing:border-box;margin:0}
+body{font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink);padding:8px;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px}
+input,select{width:100%}
+[hidden]{display:none!important}
+.row{display:flex;gap:6px;margin:6px 0}.row>*{flex:1;min-width:0}
+.on,.pay{background:var(--go);color:#fff;font-weight:700;border-color:var(--go)}
+small{color:var(--mute);display:block}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px;overflow-wrap:anywhere;font-size:13px}
+.pic{width:100%;aspect-ratio:3/4;object-fit:contain;background:#fff;border-radius:6px;display:block}
+.item{display:flex;align-items:center;gap:8px;background:var(--card);padding:8px;border-bottom:1px solid var(--line)}
+.item span{flex:1;min-width:0}.item .pic{width:42px}
+#reader{height:170px;overflow:hidden;position:relative;border-radius:8px;margin-bottom:6px}
+#reader video{display:block;width:100%!important;transform:translateY(calc(85px - 50%))}
+#reader::after{content:'';position:absolute;left:12%;right:12%;top:85px;border-top:2px solid #e5484d}
+#bar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:4px 8px calc(6px + env(safe-area-inset-bottom,0px))}
+#cart{max-height:26vh;overflow-y:auto}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:6px 0}#pad button{padding:12px 0}
+.modal{position:fixed;inset:0;z-index:4;background:#0008;display:flex;align-items:flex-end}
+.sheet{background:var(--bg);width:100%;max-height:95%;overflow:auto;padding:12px;border-radius:14px 14px 0 0}
+.sheet input{margin-top:6px}.item button{padding:6px 12px}
+#found{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#found img{width:100%;aspect-ratio:3/4;object-fit:contain;background:#fff}
+#total{font-size:26px;font-weight:800;text-align:right}
+#form label{display:block;margin:6px 0;color:var(--mute)}
+#preview{width:120px}
+#gate{position:fixed;inset:0;z-index:5;background:var(--bg);display:flex;flex-direction:column;justify-content:center;gap:12px;padding:24px;text-align:center}
+#done{position:fixed;inset:0;z-index:6;background:#0f7a4a;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
+#qr{background:#fff;padding:12px;border-radius:8px}#done button{color:#17241d;background:#fff;min-width:160px}
+</style></head><body>
+<div id="gate"><p id="msg">Kassa ulanmoqda…</p>
+<div id="login" hidden><input id="code" inputmode="numeric" placeholder="Shaxsiy kod"><div class="row"><button class="pay" id="enter">Kirish</button></div></div>
+<button id="retry" hidden>Qayta ulanish</button></div>
+<small id="status"></small>
+<div class="row" id="tabs"><button data-tab="sale" class="on">Sotuv</button><button data-tab="stock">Ombor</button><button data-tab="add" id="addTab" hidden>+ Tovar</button><button data-tab="info" style="flex:0 0 44px">☰</button></div>
+<div class="row" id="finder"><input id="search" placeholder="Nomi yoki shtrix-kod"><select id="grp" style="flex:0 0 96px"></select><button id="cam" style="flex:0 0 auto">Kamera</button></div>
+<div id="reader" hidden></div>
+<div id="grid"></div>
+<div id="stock" hidden></div>
+<div id="form" hidden>
+<label>Shtrix-kod (bo‘sh qolsa avtomatik)<div class="row"><input id="fb"><button id="fscan" style="flex:0 0 auto">O‘qish</button></div></label>
+<label>Nomi<input id="fn"></label>
+<div class="row"><label>Sotish narxi<input id="fp" type="number" inputmode="numeric"></label><label>Kelish narxi<input id="fk" type="number" inputmode="numeric"></label></div>
+<div class="row"><label>Qoldiq<input id="fq" type="number" inputmode="decimal"></label><label>Birlik<select id="fu"><option>dona</option><option>kg</option></select></label></div>
+<label>Guruh<input id="fg" list="groups"><datalist id="groups"></datalist></label>
+<div class="row"><button id="bc" title="Rasmga olish">📷</button><button id="bf" title="Galereya">🖼️</button><button id="find" title="Internetdan qidirish">🔍</button></div>
+<input id="fc" type="file" accept="image/*" capture="environment" hidden><input id="ff" type="file" accept="image/*" hidden><div id="found"></div>
+<img id="preview" class="pic" alt="" hidden>
+<div class="row"><button id="clear">Tozalash</button><button class="pay" id="fsave">Saqlash</button></div>
+</div>
+<div id="info" hidden></div>
+<div id="settings" hidden><b>Sozlamalar</b><small id="keyState"></small>
+<div class="row"><input id="gkey" type="password" placeholder="Gemini API kalitingiz"><button id="ksave" style="flex:0 0 auto">Saqlash</button></div>
+<small>Bo‘sh saqlansa, kalitingiz o‘chadi</small><label id="pmbox">Sotuvni rasm bilan tasdiqlash<select id="pm"><option value="ha">Hamma sotuvda</option><option value="qarz">Faqat qarzda</option><option value="yoq">O‘chiq</option></select></label>
+<div class="row"><button id="out">Chiqish</button></div></div>
+<div id="bar"><div id="cart"></div><div id="total">0 so‘m</div>
+<div class="row" style="margin:0"><button class="pay" data-pay="Naqd">Naqd</button><button class="pay" data-pay="Karta">Karta</button><button class="pay" data-pay="Qarz" style="background:#b45309">Qarz</button></div></div>
+<input id="sp" type="file" accept="image/*" capture="environment" hidden>
+<div id="done" hidden><div style="font-size:64px">✓</div><b style="font-size:24px">Sotuv tasdiqlandi</b><div id="dsum" style="font-size:30px"></div><div id="dnote"></div><div id="qr"></div><div id="qrtext">Mijoz chek olishi uchun skaner qilsin</div><button id="dclose">Yopish</button></div>
+<div id="num" class="modal" hidden><div class="sheet">
+<div class="item"><div id="npic" style="width:56px"></div><span id="nname"></span></div>
+<div class="row" id="modes"><button data-mode="q">Miqdor</button><button data-mode="s">So‘m</button></div>
+<div id="total2" style="font-size:30px;text-align:right"></div><div id="pad"></div>
+<div class="row"><button id="ncancel">Bekor</button><button class="pay" id="nok">OK</button></div></div></div>
+<div id="debt" class="modal" hidden><div class="sheet"><b>Qarzga berish</b>
+<input id="dn" placeholder="Ism"><input id="dp" type="tel" placeholder="Telefon"><input id="dd" type="date">
+<div class="row"><button id="dcancel">Bekor</button><button class="pay" id="dok">Saqlash</button></div></div></div>
+<script>
+const API='https://script.google.com/macros/s/AKfycbx1-zPZUfu0WaAdvooihBUh3Zmf4oHZOkVPDndI2Sh_yj6kGFFN-HXlrAfXNW7JhRl3kg/exec';
+const tg=window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money=n=>Math.round(n).toLocaleString('ru-RU')+' so‘m';
+const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
+const write=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let items=[],cart=[],sel=-1,typed='',busy=false,ready=false,admin=false,tab='sale',editId='',oldQ='',img='';
+let imgs=read('rasmlar',{}),kod='';try{kod=localStorage.getItem('kod')||''}catch{}
+const KEY='navbat'+(tg?.initDataUnsafe?.user?.id||'');
+const queue=()=>read(KEY,[]);
+const line=c=>c.sum||c.qty*c.p;
+let mode='q';
+let dev='';try{dev=localStorage.getItem('qurilma')||'';if(!dev){dev=Date.now().toString(36)+Math.random().toString(36).slice(2,10);localStorage.setItem('qurilma',dev)}}catch{}
+const ua=[tg?.initData?'Telegram':'Brauzer',(navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac|Linux/)||[''])[0],tg?.initDataUnsafe?.user?.first_name||''].join(' ');
+const api=async body=>(await fetch(API,{method:'POST',body:JSON.stringify({code:kod,dev,ua,...body})})).json();
+let hasAI=false,photoMode=read('rasm_tasdiq','ha'),bot='',waiting=null;
+// ishlatilmasa chiqib ketadi: admin 30 daqiqa, boshqalar 1 soat
+const touch=()=>{if(kod)write('faol',Date.now())};
+function logout(msg){
+  kod='';ready=false;try{localStorage.removeItem('kod')}catch{}
+  cart=[];sel=-1;draw();stopCam();$('num').hidden=$('debt').hidden=true;setTab('sale');
+  $('code').value='';$('gate').hidden=false;$('login').hidden=false;$('msg').textContent=msg;
+}
+function idle(){
+  if(kod&&Date.now()-read('faol',Date.now())>read('limit',60)*60000){logout('Vaqt tugadi. Kodni kiriting');return true}
+}
+
+function take(d){
+  items=d.items;admin=d.admin;hasAI=d.hasAI;bot=d.bot;photoMode=d.photo;write('rasm_tasdiq',photoMode);$('pm').value=photoMode;$('pmbox').hidden=!d.admin;write('limit',admin?30:60);$('keyState').textContent=d.myKey?'O‘z kalitingiz saqlangan':'O‘z kalitingiz yo‘q';groups();$('addTab').hidden=!admin;
+  queue().forEach(s=>s.lines.forEach(l=>{const it=items.find(i=>i.id===l.id);if(it)it.q-=l.qty}));
+  const left=queue().length;
+  $('status').textContent=d.name+', '+items.length+' tovar'+(left?', yuborilmagan sotuv: '+left:'');
+  show();
+}
+async function loadImages(){
+  try{
+    const have={};for(const b in imgs)have[b]=imgs[b][0];
+    const d=await api({action:'images',have});
+    if(d.images&&Object.keys(d.images).length){Object.assign(imgs,d.images);write('rasmlar',imgs);show()}
+  }catch{}
+}
+async function sync(code){
+  if(busy)return; busy=true;
+  try{
+    if(code){kod=code;write('faol',Date.now())}
+    const q=queue();
+    if(q.length&&kod){
+      const s=await api({action:'sell',sales:q});
+      if(s.done)write(KEY,queue().filter(x=>!s.done.includes(x.id)));
+    }
+    const d=await api({});
+    if(d.needCode){kod='';ready=false;$('gate').hidden=false;$('login').hidden=false;$('msg').textContent=d.error||'Kodingizni kiriting';return}
+    if(d.error)throw new Error(d.error);
+    try{localStorage.setItem('kod',kod)}catch{}
+    const first=!ready;ready=true;$('gate').hidden=true;
+    take(d);
+    if(first)loadImages();
+  }catch(e){
+    if(!ready){$('msg').textContent='Ulanmadi: '+e.message;$('retry').hidden=false}
+    else $('status').textContent='Aloqa yo‘q, navbatda: '+queue().length;
+  }finally{busy=false}
+}
+const pic=b=>imgs[b]?`<img class="pic" src="${esc(imgs[b][1])}" alt="">`:'<div class="pic"></div>';
+function groups(){
+  const g=[...new Set(items.map(i=>i.g).filter(Boolean))].sort(),v=$('grp').value;
+  $('grp').innerHTML='<option value="">Guruh</option>'+g.map(x=>`<option>${esc(x)}</option>`).join('');$('grp').value=g.includes(v)?v:'';
+  $('groups').innerHTML=g.map(x=>`<option value="${esc(x)}">`).join('');
+}
+function show(){
+  const t=$('search').value.trim().toLowerCase();
+  const g=$('grp').value,list=items.filter(i=>(!g||i.g===g)&&(i.n.toLowerCase().includes(t)||i.b.includes(t)));
+  if(tab==='sale')$('grid').innerHTML=list.map(i=>`<div class="card" data-id="${esc(i.id)}">${pic(i.b)}${esc(i.n)}<b style="display:block">${money(i.p)}</b><small>${i.q} ${esc(i.u)}</small></div>`).join('')||'Topilmadi';
+  if(tab==='stock')$('stock').innerHTML=list.map(i=>`<div class="item" data-id="${esc(i.id)}">${pic(i.b)}<span>${esc(i.n)}<small>${i.q} ${esc(i.u)}${i.g?', '+esc(i.g):''}</small></span><b>${money(i.p)}</b></div>`).join('');
+}
+function setTab(t){
+  tab=t;
+  document.querySelectorAll('[data-tab]').forEach(b=>b.className=b.dataset.tab===t?'on':'');
+  $('grid').hidden=t!=='sale';$('stock').hidden=t!=='stock';$('form').hidden=t!=='add';
+  $('finder').hidden=t==='add'||t==='info';$('info').hidden=t!=='info';$('settings').hidden=t!=='info';if(t==='info')info({action:'stats'});$('bar').hidden=t!=='sale';
+  stopCam();show();scrollTo(0,0);
+}
+function fill(i){
+  editId=i?i.id:'';img='';oldQ=i?String(i.q):'';
+  for(const [f,k] of [['fb','b'],['fn','n'],['fp','p'],['fk','k'],['fq','q'],['fg','g']])$(f).value=i?i[k]:'';
+  $('fu').value=i&&i.u==='kg'?'kg':'dona';$('ff').value='';
+  $('fc').value='';$('found').innerHTML='';const old=i&&imgs[i.b];$('preview').hidden=!old;if(old)$('preview').src=old[1];
+}
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{if(b.dataset.tab==='add')fill();setTab(b.dataset.tab)});
+$('clear').onclick=()=>fill();
+$('stock').onclick=e=>{const d=e.target.closest('[data-id]');if(d&&admin){fill(items.find(i=>i.id===d.dataset.id));setTab('add')}};
+// Rasm 3x4 oq fonda kichraytiriladi
+async function card(f){
+  try{
+    const m=await createImageBitmap(f),c=document.createElement('canvas');c.width=300;c.height=400;
+    const x=c.getContext('2d'),k=Math.min(300/m.width,400/m.height);
+    x.fillStyle='#fff';x.fillRect(0,0,300,400);
+    x.drawImage(m,(300-m.width*k)/2,(400-m.height*k)/2,m.width*k,m.height*k);
+    let q=.8;do{img=c.toDataURL('image/jpeg',q);q-=.1}while(img.length>40000&&q>.2);
+    $('preview').src=img;$('preview').hidden=false;
+  }catch{$('status').textContent='Rasm o‘qilmadi';scrollTo(0,0)}
+}
+$('bc').onclick=()=>$('fc').click();$('bf').onclick=()=>$('ff').click();
+$('ff').onchange=$('fc').onchange=async e=>{
+  if(!e.target.files[0])return;
+  img='';await card(e.target.files[0]);
+  if(img&&hasAI&&!$('fn').value.trim())fillAI();
+};
+async function fillAI(){
+  $('status').textContent='AI nomini o‘qiyapti…';
+  try{
+    const d=await api({action:'ai',img,groups:[...new Set(items.map(i=>i.g).filter(Boolean))]});
+    if(d.error)throw new Error(d.error);
+    if(!$('fn').value.trim())$('fn').value=d.ai.n||'';
+    if(!$('fg').value)$('fg').value=d.ai.g||'';
+    $('status').textContent='AI to‘ldirdi, tekshirib oling';
+  }catch(e){$('status').textContent=e.message+'. Nomini qo‘lda yozing'}
+}
+// Barkod bo'yicha ochiq bazadan nom qidirish
+async function lookup(){
+  const b=$('fb').value.trim();if(!/^\d{8,14}$/.test(b)||$('fn').value.trim())return;
+  try{
+    const d=await(await fetch('https://world.openfoodfacts.org/api/v2/product/'+b+'.json?fields=product_name,brands,quantity')).json(),p=d.product;
+    if(p?.product_name&&!$('fn').value.trim()){$('fn').value=[p.brands?.split(',')[0],p.product_name,p.quantity].filter(Boolean).join(' ');$('status').textContent='Nomi barkoddan topildi, tekshiring'}
+  }catch{}
+}
+$('fb').onchange=lookup;
+$('find').onclick=async()=>{
+  const text=$('fn').value.trim();if(!text){$('found').textContent='Avval nomini yozing';return}
+  $('found').textContent='Qidirilmoqda…';
+  try{const d=await api({action:'search',text});if(d.error)throw new Error(d.error);
+    $('found').innerHTML=d.found.map(u=>`<img src="${esc(u)}" alt="">`).join('')||'Topilmadi';
+  }catch(e){$('found').textContent=e.message}
+};
+$('found').onclick=async e=>{
+  if(e.target.tagName!=='IMG')return;
+  try{const d=await api({action:'fetch',url:e.target.src});if(d.error)throw new Error(d.error);
+    await card(await(await fetch(d.data)).blob());
+  }catch(x){$('status').textContent=x.message;scrollTo(0,0)}
+};
+async function info(body){
+  const box=$('info');box.textContent='Yuklanmoqda…';
+  try{
+    const d=await api(body);if(d.error)throw new Error(d.error);
+    const s=d.stats,row=(a,b)=>`<div class="item"><span>${a}</span><b>${b}</b></div>`;
+    box.innerHTML='<b>Bugun</b>'+row('Savdo ('+s.count+' chek)',money(s.total))+['Naqd','Karta','Qarz'].map(k=>row(k,money(s[k]))).join('')+(s.admin?row('Foyda',money(s.profit)):'')
+    +'<b>Ko‘p sotilgan</b>'+s.top.map(x=>row(esc(x[0]),x[1])).join('')
+    +'<b>Qarzdorlar</b>'+d.debts.map(x=>`<div class="item"><span>${esc(x.name)}<small>${esc(x.phone)} ${esc(x.due)}</small></span><b>${money(x.sum)}</b><button data-paid="${esc(x.id)}">To‘landi</button></div>`).join('')
+    +'<b>Kam qolgan</b>'+s.low.map(x=>row(esc(x[0]),x[1])).join('');
+  }catch(e){box.textContent=e.message}
+}
+$('info').onclick=e=>{const b=e.target.closest('[data-paid]');if(!b)return;if(b.textContent!=='Tasdiqlang')b.textContent='Tasdiqlang';else info({action:'paid',id:b.dataset.paid})};
+$('fsave').onclick=async()=>{
+  if(!$('fn').value.trim()||!$('fp').value){$('status').textContent='Nomi va sotish narxini yozing';scrollTo(0,0);return}
+  $('fsave').disabled=true;$('fsave').textContent='Saqlanmoqda…';
+  const item={id:editId,b:$('fb').value,n:$('fn').value,p:+$('fp').value,k:$('fk').value===''?'':+$('fk').value,
+    q:$('fq').value===oldQ&&editId?'':+$('fq').value,u:$('fu').value,g:$('fg').value};
+  try{
+    const d=await api({action:'save',item,img});
+    if(d.error)throw new Error(d.error);
+    take(d);fill();setTab('stock');$('status').textContent='Saqlandi';loadImages();
+  }catch(e){$('status').textContent='Saqlanmadi: '+e.message;scrollTo(0,0)}
+  $('fsave').disabled=false;$('fsave').textContent='Saqlash';
+};
+function add(it){
+  let i=cart.findIndex(c=>c.id===it.id);
+  if(i<0){cart.push({id:it.id,n:it.n,p:it.p,u:it.u,qty:1});i=cart.length-1}else{cart[i].qty++;delete cart[i].sum}
+  sel=i;typed='';draw();$('cart').querySelector(`[data-i="${i}"]`)?.scrollIntoView({block:'nearest'});
+  tg?.HapticFeedback?.impactOccurred('light');
+}
+function draw(){
+  $('cart').innerHTML=cart.map((c,i)=>`<div class="item" data-i="${i}"><span>${esc(c.n)}<small>${money(line(c))}</small></span><button data-a="-">−</button><button data-a="n">${c.qty} ${esc(c.u)}</button><button data-a="+">+</button></div>`).join('');
+  $('total').textContent=money(cart.reduce((a,c)=>a+line(c),0));
+}
+new ResizeObserver(()=>{document.body.style.paddingBottom=$('bar').offsetHeight+8+'px'}).observe($('bar'));
+$('search').oninput=show;
+$('grid').onclick=e=>{const d=e.target.closest('[data-id]');if(d){add(items.find(i=>i.id===d.dataset.id));if($('search').value){$('search').value='';show()}}};
+const preview=()=>{$('total2').textContent=(typed||'0')+(mode==='s'?' so‘m':' '+(cart[sel]?.u||''))};
+function setMode(m){mode=m;typed='';document.querySelectorAll('[data-mode]').forEach(b=>b.className=b.dataset.mode===m?'on':'');preview()}
+$('cart').onclick=e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;
+  sel=+b.closest('[data-i]').dataset.i;const c=cart[sel];
+  if(b.dataset.a==='n'){
+    $('nname').textContent=c.n;const it=items.find(i=>i.id===c.id);$('npic').innerHTML=it?pic(it.b):'';
+    $('modes').hidden=c.u!=='kg';setMode('q');$('num').hidden=false;return;
+  }
+  c.qty=Math.round((c.qty+(b.dataset.a==='+'?1:-1))*1000)/1000;delete c.sum;
+  if(c.qty<=0)cart.splice(sel,1);
+  draw();
+};
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+$('pad').innerHTML=['1','2','3','4','5','6','7','8','9','.','0','⌫'].map(k=>`<button>${k}</button>`).join('');
+$('pad').onclick=e=>{
+  if(e.target.tagName!=='BUTTON')return;
+  const k=e.target.textContent;
+  typed=k==='⌫'?typed.slice(0,-1):k==='.'&&typed.includes('.')?typed:typed+k;preview();
+};
+$('ncancel').onclick=()=>{$('num').hidden=true};
+$('nok').onclick=()=>{
+  const n=parseFloat(typed),c=cart[sel];$('num').hidden=true;
+  if(!c||!(n>0))return;
+  if(mode==='s'){if(!c.p)return;c.sum=n;c.qty=Math.round(n/c.p*1000)/1000}else{c.qty=n;delete c.sum}
+  draw();
+};
+function pay(type,debt,photo){
+  const sale={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),t:Date.now(),pay:type,debt,photo,lines:cart.map(c=>({id:c.id,qty:c.qty,p:c.p,sum:c.sum}))};
+  // xotira to'lsa sotuv yo'qolmasin: rasmsiz saqlanadi
+  try{localStorage.setItem(KEY,JSON.stringify([...queue(),sale]))}
+  catch{delete sale.photo;try{localStorage.setItem(KEY,JSON.stringify([...queue(),sale]))}catch{$('status').textContent='Xotira to‘lgan, sotuv saqlanmadi';return}}
+  const total=cart.reduce((a,c)=>a+line(c),0);
+  cart.forEach(c=>{const it=items.find(i=>i.id===c.id);if(it)it.q=Math.round((it.q-c.qty)*1000)/1000});
+  cart=[];sel=-1;draw();show();
+  $('dsum').textContent=money(total);$('dnote').textContent=navigator.onLine?'':'Internet yo‘q, keyin yuboriladi';
+  $('qr').innerHTML='';$('qr').hidden=$('qrtext').hidden=!(bot&&window.QRCode);
+  if(!$('qr').hidden)new QRCode($('qr'),{text:'https://t.me/'+bot+'?start=s_'+sale.id,width:170,height:170});
+  $('done').hidden=false;
+  tg?.HapticFeedback?.notificationOccurred('success');sync();
+}
+function askPay(type,debt){
+  if(photoMode==='ha'||(photoMode==='qarz'&&type==='Qarz')){waiting={type,debt};$('sp').value='';$('sp').click()}
+  else pay(type,debt);
+}
+$('sp').onchange=async()=>{
+  const f=$('sp').files[0],w=waiting;if(!f||!w||!cart.length)return;waiting=null;
+  try{
+    const m=await createImageBitmap(f),k=Math.min(1,800/Math.max(m.width,m.height)),c=document.createElement('canvas');
+    c.width=m.width*k;c.height=m.height*k;c.getContext('2d').drawImage(m,0,0,c.width,c.height);
+    pay(w.type,w.debt,c.toDataURL('image/jpeg',.6));
+  }catch{$('status').textContent='Rasm olinmadi, sotuv yozilmadi';scrollTo(0,0)}
+};
+$('dclose').onclick=()=>{$('done').hidden=true};
+$('pm').onchange=async()=>{const d=await api({action:'setphoto',mode:$('pm').value});if(!d.error)take(d)};
+document.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>{
+  if(!cart.length)return;
+  if(b.dataset.pay==='Qarz'){$('debt').hidden=false;return}
+  askPay(b.dataset.pay);
+});
+$('dcancel').onclick=()=>{$('debt').hidden=true};
+$('dok').onclick=()=>{
+  const name=$('dn').value.trim();if(!name){$('dn').focus();return}
+  $('debt').hidden=true;askPay('Qarz',{name,phone:$('dp').value.trim(),due:$('dd').value});
+  $('dn').value=$('dp').value=$('dd').value='';
+};
+$('grp').onchange=show;
+let scan=null,last='',lastAt=0,audio=null;
+function beep(ok){
+  if(!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain();
+  o.frequency.value=ok?1200:300;g.gain.value=.2;o.connect(g);g.connect(audio.destination);
+  o.start();o.stop(audio.currentTime+(ok?.12:.35));
+}
+async function stopCam(){const s=scan;scan=null;$('reader').hidden=true;if(s)try{await s.stop()}catch{}}
+async function toggleCam(){
+  if(scan)return stopCam();
+  try{audio=audio||new AudioContext();audio.resume()}catch{}
+  $('reader').hidden=false;scan=new Html5Qrcode('reader');
+  try{
+    await scan.start({facingMode:'environment'},{fps:10},code=>{
+      if(code===last&&Date.now()-lastAt<2500){lastAt=Date.now();return}
+      last=code;lastAt=Date.now();
+      if(tab==='add'){beep(true);$('fb').value=code;stopCam();lookup();return}
+      const it=items.find(i=>i.b===code);beep(!!it);
+      if(it&&tab==='sale')add(it);else{$('search').value=code;show()}
+    });
+  }catch(e){stopCam();$('status').textContent='Kamera ochilmadi: '+e}
+}
+$('cam').onclick=toggleCam;
+$('fscan').onclick=e=>{e.preventDefault();scrollTo(0,0);toggleCam()};
+$('enter').onclick=()=>{$('msg').textContent='Tekshirilmoqda…';sync($('code').value.trim())};
+$('retry').onclick=()=>{$('retry').hidden=true;$('msg').textContent='Kassa ulanmoqda…';sync()};
+['pointerdown','keydown','input'].forEach(e=>addEventListener(e,()=>{if(!idle())touch()},true));
+document.addEventListener('visibilitychange',idle);
+setInterval(idle,20000);
+setInterval(()=>kod&&sync(),60000);
+$('out').onclick=()=>logout('Chiqdingiz. Kodni kiriting');
+$('ksave').onclick=async()=>{
+  const d=await api({action:'setkey',key:$('gkey').value});
+  if(d.error){$('keyState').textContent=d.error;return}
+  $('gkey').value='';take(d);
+};
+if(!idle())sync();
+</script></body></html>
